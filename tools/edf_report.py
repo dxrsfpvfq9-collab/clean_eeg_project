@@ -60,6 +60,7 @@ MODEL_STAMP = ""      # set in main: which reference models scored this report
 BRAIN_LOW = 50.0      # % of ICA variance kept as brain: under this, the source results are caveated
 BRAIN_MIN = 25.0      # under this, sources and coupling are not scored at all
 MORPH = [None]        # rhythm_morphology.analyze() result for the report being written
+DCOH = [None]         # directed_coherence.analyze() result for the report being written
 # Findings that can share one cause: a slower rhythm drops under the 8 Hz band edge and raises theta,
 # theta/beta and frontal theta together. They count as one result. Low alpha joins only alongside one.
 SLOW_CORE = {("paf_post", -1), ("tbr_cz", 1), ("rel_theta_front", 1), ("rel_theta", 1)}
@@ -401,6 +402,13 @@ def page_cover(pdf, label, age, cond, rec, cp, models, notes, panel, data, typ, 
             # described, never counted as a result that stands out: mu is a normal rhythm
             rows.append(("Rhythm shapes", _mr[0], _mr[1], _mr[2], None))
             SUMMARY["mu"] = MORPH[0]["mu"] and {k: MORPH[0]["mu"][k] for k in ("call", "sides", "hz", "n_pass")}
+    if DCOH[0] is not None:
+        import directed_coherence as _dc
+        _dr = _dc.cover_row(DCOH[0])
+        if _dr:
+            # described, never counted: there is no reference range for it yet
+            rows.append(("Which areas lead and follow", _dr[0], _dr[1], _dr[2], None))
+            SUMMARY["n_flows"] = len(_dc.flows(DCOH[0]))
     if panel:
         z = np.array([np.nan if v is None else v for v in panel["z"]], float)
         if panel["values"][1] is not None and abs(panel["values"][1] - 1000) < 1e-6:
@@ -975,6 +983,11 @@ def main():
             MORPH[0] = rhythm_morphology.analyze(sidecar)
         except Exception as exc:      # the page is an extra; never cost the report
             print("rhythm shapes unavailable:", exc)
+        try:
+            import directed_coherence
+            DCOH[0] = directed_coherence.analyze(sidecar)
+        except Exception as exc:      # the page is an extra; never cost the report
+            print("directed connectivity unavailable:", exc)
     brain = brain_share(data)
     if brain is not None and brain < BRAIN_MIN:     # too little left to compare, or to read as networks
         typ = net = ctyp = None
@@ -987,7 +1000,8 @@ def main():
     except Exception as exc:          # no database / no reference: cover without the note
         print("drowsiness note unavailable:", exc)
     contents = ["EEG measures"] + (["Brain Panel"] if panel else []) + (["brain sources"] if data else []) \
-        + (["brain networks"] if net else []) + (["rhythm shapes"] if MORPH[0] and MORPH[0]["rhythms"] else [])
+        + (["brain networks"] if net else []) + (["rhythm shapes"] if MORPH[0] and MORPH[0]["rhythms"] else []) \
+        + (["directed connectivity"] if DCOH[0] else [])
     contents = [(k + 2, t) for k, t in enumerate(contents)]
 
     with PdfPages(out) as pdf:
@@ -1002,6 +1016,8 @@ def main():
                 ss.page_networks(data, pdf, net, ctyp)
         if MORPH[0] and MORPH[0]["rhythms"]:
             rhythm_morphology.page_morphology(MORPH[0], pdf)
+        if DCOH[0]:
+            directed_coherence.page_connectivity(DCOH[0], pdf)
     if a.summary:
         with open(a.summary, "w", encoding="utf-8") as fh:
             json.dump(SUMMARY, fh, indent=1, default=float)

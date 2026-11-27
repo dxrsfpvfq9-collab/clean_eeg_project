@@ -389,6 +389,94 @@ def build(store_dir, limit=0, redo=False):
     print(f"stored {n_ok}; skipped {n_skip} (old-style sidecar, too few sources or too short)")
 
 
+# ----------------------------------------------------------------------------- report page
+BAND_COL = {"Delta": "#7b3294", "Theta": "#0072b2", "Alpha": "#009e73", "Beta": "#d55e00"}
+
+
+def flows(res, band=None, top=None):
+    """Significant flows, largest first: (iCoh, band, source node, destination node, gPDC, reverse)."""
+    out = []
+    for b in ([band] if band else list(res["bands"])):
+        bb, nodes = res["bands"][b], res["nodes"]
+        for i in range(len(nodes)):
+            for j in range(len(nodes)):
+                if i != j and bb["sig"][i, j]:
+                    out.append((float(bb["icoh"][i, j]), b, nodes[j], nodes[i], float(bb["gpdc"][i, j]),
+                                float(bb["icoh"][j, i])))
+    out.sort(key=lambda t: -t[0])
+    return out[:top] if top else out
+
+
+def cover_row(res):
+    """(text, status, colour) for the report cover, or None."""
+    if res is None:
+        return None
+    fl = flows(res)
+    if not fl:
+        return ("No directed flow between brain sources reached the reporting level.", "None found", "#555")
+    v, b, sj, si, _g, rev = fl[0]
+    both = " (and back)" if rev >= MIN_ICOH else ""
+    n_pairs = len({(f[2]["rank"], f[3]["rank"]) for f in fl})
+    return (f"{n_pairs} directed flow{'s' if n_pairs != 1 else ''} between brain sources. Strongest: "
+            f"{sj['region'] or sj['site']} to {si['region'] or si['site']}{both}, {b.lower()}.",
+            f"{n_pairs} flow{'s' if n_pairs != 1 else ''}", "#555")
+
+
+def page_connectivity(res, pdf):
+    """One landscape page: per band a top view of the head with an arrow per significant flow,
+    and a table of the strongest flows."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle, FancyArrowPatch
+    fig = plt.figure(figsize=(11.69, 8.27), dpi=150, facecolor="white")
+    fig.text(0.03, 0.965, "Directed Connectivity", fontsize=17, fontweight="bold", color="#1a1a1a", va="center")
+    fig.text(0.03, 0.932, res["label"].replace("BMrICA: ", "")[:70] + "    \u00b7    which brain sources lead and which "
+             "follow (isolated effective coherence, iCoh)", fontsize=9.5, color="#444", va="center")
+    nodes = res["nodes"]
+    for k, band in enumerate(res["bands"]):
+        ax = fig.add_axes([0.03 + k * 0.24, 0.50, 0.22, 0.39])
+        ax.set_xlim(-105, 105); ax.set_ylim(-125, 105); ax.set_aspect("equal"); ax.axis("off")
+        ax.add_patch(Circle((0, -15), 88, fill=False, color="#999", lw=1.0))
+        ax.plot([-8, 0, 8], [72, 84, 72], color="#999", lw=1.0)                    # nose
+        fl = flows(res, band, top=10)
+        ax.set_title(f"{band}: {len(flows(res, band))} flow(s)", fontsize=10, color=BAND_COL[band], fontweight="bold")
+        for v, _b, sj, si, _g, _rev in fl:
+            ax.add_patch(FancyArrowPatch((sj["x"], sj["y"]), (si["x"], si["y"]), arrowstyle="-|>", mutation_scale=9,
+                                         lw=0.6 + 9 * v, color=BAND_COL[band], alpha=0.75, shrinkA=5, shrinkB=5,
+                                         connectionstyle="arc3,rad=0.18"))
+        for nd in nodes:
+            ax.plot(nd["x"], nd["y"], "o", ms=5, color="#222", zorder=5)
+            ax.text(nd["x"], nd["y"] + 6, nd["site"] or nd["region"], fontsize=6, ha="center", color="#222", zorder=6)
+    fig.text(0.03, 0.485, "Head seen from above, nose up. A dot is a brain source at its estimated place; an arrow "
+             "points from the source that leads to the one that follows; thicker = stronger.", fontsize=7.5, color="#555")
+    fl = flows(res, top=12)
+    y = 0.445
+    fig.text(0.03, y, "Strongest flows", fontsize=11, fontweight="bold", color="#1a1a1a")
+    heads = [(0.03, "Band"), (0.10, "From"), (0.38, "To"), (0.66, "iCoh"), (0.72, "gPDC"), (0.78, "Back"), (0.84, "Reading")]
+    y -= 0.027
+    for x, t in heads:
+        fig.text(x, y, t, fontsize=8, fontweight="bold", color="#444")
+    if not fl:
+        fig.text(0.03, y - 0.03, "No flow between brain sources reached the reporting level "
+                 f"(iCoh of at least {MIN_ICOH:g} and above chance).", fontsize=9, color="#444")
+    for v, b, sj, si, g, rev in fl:
+        y -= 0.0235
+        name = lambda nd: f"#{nd['rank']} {nd['site']}  {nd['region'] or ''}  ({nd['region_name']})"[:46]
+        reading = "both ways" if rev >= 0.6 * v else "mostly one way" if rev >= 0.3 * v else "one way"
+        for x, t in ((0.03, b), (0.10, name(sj)), (0.38, name(si)), (0.66, f"{v:.2f}"), (0.72, f"{g:.2f}"),
+                     (0.78, f"{rev:.2f}"), (0.84, reading)):
+            fig.text(x, y, t, fontsize=7.8, color=BAND_COL[b] if x == 0.03 else "#222")
+    fig.text(0.03, 0.040, "\n".join((
+        f"iCoh (0 to 1): how much one source's past helps predict another, with every other path cut. Measured between the "
+        f"{len(nodes)} brain sources of the ICA cascade,",
+        f"with {res['n_model'] - len(nodes)} artifact component(s) held in the model; {res['seconds']:.0f} s of recording. "
+        f"Shown: flows of at least {MIN_ICOH:g} that also exceed chance (shuffled timing). gPDC: the share of the sender's outflow.",
+        "Flows between separate ICA sources are small by nature, and a flow out of a very strong rhythm can be overstated. "
+        "Descriptive only: no reference range exists yet, and none of this is a diagnosis.")),
+        fontsize=6.8, color="#666", va="bottom", linespacing=1.35)
+    pdf.savefig(fig)
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("npz", nargs="?")

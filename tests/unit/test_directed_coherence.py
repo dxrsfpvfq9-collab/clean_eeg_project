@@ -67,3 +67,18 @@ def test_left_out_stretch_is_ignored():
     # the indirect path 0 -> 2 is not zero out of a sharply resonant source (a known weakness of
     # the ratio); it must stay far under the real flows
     assert a[2, 0] < 0.1 and a[2, 0] < 0.2 * a[2, 1]
+
+
+def test_flows_and_cover_row_report_only_significant_pairs():
+    n = 3
+    ic = np.array([[0, .01, .02], [.30, 0, .01], [.02, .20, 0]])
+    sig = ic >= dc.MIN_ICOH
+    nodes = [dict(rank=k + 1, site=s, region=r, region_name="g", x=0.0, y=10.0 * k) for k, (s, r) in
+             enumerate((("O1", "L occipital"), ("PZ", "L parietal"), ("FZ", "L frontal")))]
+    res = dict(nodes=nodes, bands={"Alpha": dict(icoh=ic, gpdc=ic, thr=0.01, sig=sig)}, n_model=4, seconds=300.0, label="x")
+    fl = dc.flows(res)
+    assert [(f[2]["site"], f[3]["site"]) for f in fl] == [("O1", "PZ"), ("PZ", "FZ")]
+    txt, status, _ = dc.cover_row(res)
+    assert status == "2 flows" and "L occipital to L parietal" in txt
+    res["bands"]["Alpha"]["sig"] = np.zeros((n, n), bool)
+    assert dc.cover_row(res)[1] == "None found"
