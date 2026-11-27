@@ -33,7 +33,7 @@ compares each against a reference database (`EC_191.out_file.icale.xlsx`,
 | `py tools/compare_studies.py prepost\|eceo "<A>" "<B>"` | **Prototype.** Two studies of one client → `<B>.prepost.pdf` or `<B>.eceo.pdf`. Reads the rendered panels/cascades (+ EDFs). See "Study comparison" below. |
 | `py tools/source_summary.py "<edf>"` | **Prototype.** One-page source summary of a cascade → `<edf>.sources.pdf`. Needs the `.sources.npz` sidecar. See "Source summary" below. |
 | `py tools/edf_report.py "<edf>" [--age N] [--cond EC\|EO]` | **Prototype.** EDF Analysis Report: age-adjusted headline tiles, head maps, findings (+ source pages if a `.sources.npz` exists) → `<edf>.edfreport.pdf`. See "EDF Analysis Report" below. |
-| `py tools/edfreport_watchdog.py [--once] [--since DATE] [--list]` | Watches the Dropbox QA folder and writes `<edf>.edfreport.pdf` beside every NEW EDF. See "Report watchdog" below. |
+| `py tools/edfreport_watchdog.py [--detach\|--status\|--stop] [--make PATH --all --force] [--since DATE]` | Watches the Dropbox QA folder and writes `<edf>.edfreport.pdf` beside every NEW EDF. See "Report watchdog" below. |
 | `py tools/directed_coherence.py <sidecar.npz> [--roi]` / `--build` | Directed coherence (iCoh, gPDC) between brain sources or fixed regions; `--build` fills the `dcoh_*` tables. See "Directed coherence" below. |
 | `py tools/freeze_models.py` | Writes the report's frozen reference, `models/edf_report_models.json`, from the source database. See "Frozen models" below. |
 | `py tools/coupling_norms.py` | Rebuilds the age norms for source coupling (tables + `COUPLING_NORMS.md`), about 1 min. See "Coupling norms" below. |
@@ -386,7 +386,21 @@ store); after that an unseen EDF gets a sidecar-only ICA pass on a private copy 
 the file to stop changing; gives up after 3 failed tries; falls back to an EDF-only report when
 the ICA pass fails. A panel that arrives after the report is not picked up (delete the report to
 have it rebuilt). `--since DATE` goes back; `--list` shows what a pass would do. It does not add
-studies to the source database. Not installed as a service: start it by hand.
+studies to the source database.
+- `--detach` starts a copy through WMI with no window and no parent, so it outlives the terminal, the
+  Claude session and the GUI; `--status`, `--stop`. One copy at a time (`watchdog.lock`, pid in
+  `watchdog.pid`). It does NOT come back after a reboot: nothing is installed in Task Scheduler.
+- `--make <folder or .edf> [--force] [--all]`: manual command. `--force` replaces existing EDF reports.
+  `--all` also writes the Brain Panel (`module7.py`) and the image cascade (`run_cascade.py`) where
+  they are MISSING, on a private copy that keeps the EDF's file name, copying only the PDFs back.
+  An existing panel or cascade is never replaced, even with `--force`: those in the QA folders are
+  the production server's. The cascade draws on the screen, so the machine cannot be used meanwhile.
+  Checked on raw_130399: panel 7 s, cascade 77 s, report 15 s. The automatic watch does reports only.
+- `tools/edfreport_watchdog_gui.py` (desktop icon "EDF Report Watchdog"): Activity tab (running or
+  not, last look, the log with masked names, double-click opens the report) and Folders tab (browse
+  the QA folders with real file names; per EDF whether a panel, cascade and report exist; Process
+  this folder = `--make --all`, EDF reports only, Rebuild EDF reports, the same for selected
+  studies; open report / panel / cascade / Explorer). Manual jobs run one at a time.
 
 **Directed coherence** (`tools/directed_coherence.py`, prototype 2026-11-27; a Directed Connectivity
 page and a cover row are in the EDF Analysis Report, ICA-source version only, never counted as a
