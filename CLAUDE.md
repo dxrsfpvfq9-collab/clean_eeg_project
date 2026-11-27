@@ -364,6 +364,56 @@ seeds with clustering (ICASSO-style) keeping only components that recur, or pick
 most signal in Dipole-class components. Any change of seed in the PANEL pass moves the metrics and
 needs EC_191 rebuilt; in the cascade pass it is free.
 
+**Rhythm shapes page** (`tools/rhythm_morphology.py`, last page of the EDF Analysis Report when a
+sidecar with `sources` exists; first piece of the event recogniser). For each accepted, Dipole-class
+component >= 1% with a rhythm (peak >= 4x the 1/f slope; outside 8-13 Hz also >= 2x its own flanks,
+which removes the broad 25-30 Hz muscle humps that otherwise filled the page): scalp map, strongest
+3 s, spectrum, shape (arch-shaped = two of three tests, see "Mu rhythm" above; only tested in
+8-13 Hz) and time course (share of time the envelope is over twice its median, burst length).
+8-13 Hz rhythms come first, central before posterior. Names ONE pattern: mu = central (C3/C4)
+8-13 Hz, Probable at two shape tests, Possible at one. The cover gets a "Rhythm shapes" row that
+is never counted as a result that stands out. The page states that epileptiform discharges, sleep
+spindles and K complexes are not assessed. The shape cut-offs are the occipital 90th percentiles
+from the OLD cascades; re-derive after the rebuild. `component_scan.py` imports its feature
+functions from here. Client 1428: EO "Mu: probable" (C4, 2 of 3), EC "Mu: possible" (both sides).
+
+**Directed coherence** (`tools/directed_coherence.py`, prototype 2026-11-27, NOT in the database
+or the report yet). iCoh and gPDC as in Pascual-Marqui 2014 / the BrainMaster dCoh manual, from one
+MVAR model (128 Hz, order 10) of all components >= 1%, artifact components included as conditioning
+signals; flows reported between accepted Dipole-class sources only, per band (delta/theta/alpha/
+beta), with region labels (`coupling_norms.region`) and tables `dcoh_edges`, `dcoh_study`,
+`dcoh_nodes` (`--build`, skips old-style sidecars). Significant = above a circular-shift family-wise
+threshold AND >= 0.05. Lessons: (1) downsample with an FIR (`resample_poly`); an IIR decimator or
+plain subsampling created a false indirect flow of 0.13-0.49 in a simulated chain. (2) The
+surrogate threshold alone is far too low on long recordings (0.001-0.005). (3) Flows OUT of a
+sharply resonant source are fragile: its own Abar_jj is near zero at the peak, and a simulated
+chain 0->1->2 still shows a false 0->2 of 0.01-0.07. (4) Between ICA components the flows are
+small: 818 pairs from 11 studies, median 0.006, 95th percentile 0.03-0.05, maximum 0.16; the
+largest are between posterior alpha sources and run both ways.
+
+**Two versions, compared** (`research/validation_2026/dcoh_compare.py`, 38 rebuilt studies).
+`analyze` = between ICA sources; `analyze_roi` (`--roi`) = between ten fixed regions (L/R frontal,
+central, temporal, parietal, occipital) of the artifact-cleaned EEG: each region's signal is the
+first principal component of its sLORETA current density, i.e. a weighted sum of the non-artifact
+components (needs 11+ of them: 30 of 38 studies). Tables carry a `method` column (ica / roi).
+- Regions give LARGE numbers (median iCoh 0.09, 90th percentile 0.57, 63% of pairs >= 0.05) against
+  ICA's small ones (0.005, 0.03, 3%).
+- **About half of the region "flow" is leakage.** With every component circularly shifted before
+  the regions are formed (so no flow exists) the regions still read a median 0.051 against 0.106
+  real, and that null pattern predicts the real one (Spearman 0.42). Zero-lag overlap between
+  regions: median |r| 0.24. The module's own surrogate threshold shifts the REGION signals, which
+  removes the overlap too, so it cannot see this; for regions it is not a valid null.
+- Split halves of one recording agree for both (r over pairs 0.75-0.87 ICA, 0.82-0.91 regions;
+  the clearest directions keep their sign 89-100%), but for regions that includes the stable
+  leakage, so it does not settle the choice. Only one same-condition repeat pair was available.
+- NEXT: for regions store the excess over the scrambled-component null per pair, then judge both
+  on repeat recordings once the rebuild is complete. Database not filled yet.
+
+**FUTURE WORK -- EEG event recogniser and event database.** Recognise what a neurologist reads
+from morphology, scalp distribution and waxing/waning: epileptiform abnormalities first, then sleep
+spindles, K complexes, mu and benign variants, with every detection stored in the database. Plan,
+reusable pieces and known obstacles: `docs/BRAINVIEW_ROADMAP.md` section 5.
+
 ## PLTS output mode
 
 A secondary output, separate from the standard `.icale.rep.pdf` 3-page

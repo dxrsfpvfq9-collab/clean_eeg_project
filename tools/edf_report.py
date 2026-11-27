@@ -59,6 +59,7 @@ SUMMARY = {}          # what the cover said, for --summary: scores only, no name
 MODEL_STAMP = ""      # set in main: which reference models scored this report
 BRAIN_LOW = 50.0      # % of ICA variance kept as brain: under this, the source results are caveated
 BRAIN_MIN = 25.0      # under this, sources and coupling are not scored at all
+MORPH = [None]        # rhythm_morphology.analyze() result for the report being written
 # Findings that can share one cause: a slower rhythm drops under the 8 Hz band edge and raises theta,
 # theta/beta and frontal theta together. They count as one result. Low alpha joins only alongside one.
 SLOW_CORE = {("paf_post", -1), ("tbr_cz", 1), ("rel_theta_front", 1), ("rel_theta", 1)}
@@ -393,6 +394,13 @@ def page_cover(pdf, label, age, cond, rec, cp, models, notes, panel, data, typ, 
             txt.append(f"{n_unc} uncommon link{'s' if n_unc > 1 else ''} between areas.")
         st, col = ("Unusual", "#c62828") if hi_b or lo_b else ("Typical", "#2e7d32")
         rows.append(("How brain areas work together", " ".join(txt), st, col, None))
+    if MORPH[0] is not None:
+        import rhythm_morphology as _rm
+        _mr = _rm.cover_row(MORPH[0])
+        if _mr:
+            # described, never counted as a result that stands out: mu is a normal rhythm
+            rows.append(("Rhythm shapes", _mr[0], _mr[1], _mr[2], None))
+            SUMMARY["mu"] = MORPH[0]["mu"] and {k: MORPH[0]["mu"][k] for k in ("call", "sides", "hz", "n_pass")}
     if panel:
         z = np.array([np.nan if v is None else v for v in panel["z"]], float)
         if panel["values"][1] is not None and abs(panel["values"][1] - 1000) < 1e-6:
@@ -961,6 +969,12 @@ def main():
                                                                 client=patient_hash(a.edf)))
             except Exception as exc:  # no database / no reference: page without norms
                 print("coupling norms unavailable:", exc)
+    if os.path.exists(sidecar):
+        try:
+            import rhythm_morphology
+            MORPH[0] = rhythm_morphology.analyze(sidecar)
+        except Exception as exc:      # the page is an extra; never cost the report
+            print("rhythm shapes unavailable:", exc)
     brain = brain_share(data)
     if brain is not None and brain < BRAIN_MIN:     # too little left to compare, or to read as networks
         typ = net = ctyp = None
@@ -973,7 +987,7 @@ def main():
     except Exception as exc:          # no database / no reference: cover without the note
         print("drowsiness note unavailable:", exc)
     contents = ["EEG measures"] + (["Brain Panel"] if panel else []) + (["brain sources"] if data else []) \
-        + (["brain networks"] if net else [])
+        + (["brain networks"] if net else []) + (["rhythm shapes"] if MORPH[0] and MORPH[0]["rhythms"] else [])
     contents = [(k + 2, t) for k, t in enumerate(contents)]
 
     with PdfPages(out) as pdf:
@@ -986,6 +1000,8 @@ def main():
             ss.page_sources(data, pdf, typ)
             if net is not None:
                 ss.page_networks(data, pdf, net, ctyp)
+        if MORPH[0] and MORPH[0]["rhythms"]:
+            rhythm_morphology.page_morphology(MORPH[0], pdf)
     if a.summary:
         with open(a.summary, "w", encoding="utf-8") as fh:
             json.dump(SUMMARY, fh, indent=1, default=float)
