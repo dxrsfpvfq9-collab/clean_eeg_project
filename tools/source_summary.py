@@ -194,6 +194,7 @@ def load(npz):
     n = len(z["pct"])
     order = [int(i) for i in z["order"]]
     comps = []
+    kinds = [str(k) for k in z["source_kind"]] if "source_kind" in z.files else None
     for rank, i in enumerate(order, 1):
         hz = float(z["fft_peak"][i])
         line = LINE_HZ[0] <= hz <= LINE_HZ[1]
@@ -201,13 +202,19 @@ def load(npz):
         x = float(z["peak_xyz"][i][0])
         comps.append(dict(
             rank=rank, idx=i, pct=float(z["pct"][i]), hz=hz, line=line,
-            accept=(str(z["user"][i]) == "Accept") and not line,
+            # a sidecar that carries the scalp-map class counts only valid dipole sources
+            accept=(str(z["user"][i]) == "Accept") and not line and (kinds is None or kinds[i] == "Dipole"),
             site=str(z["max_site"][i]), lobe=lobe.replace(" Lobe", ""), region=region,
             ba=int(area.split()[-1]) if area.split() and area.split()[-1].isdigit() else None,
             side="L" if x < 0 else ("R" if x > 0 else "Mid"), xyz=z["peak_xyz"][i]))
         csd = z["csd"][i].astype(float)
         comps[-1]["nodes"] = find_nodes(vox, csd / (csd.max() or 1.0), tree, nbrs, labels)
     src = z["sources"].astype(float) if "sources" in z.files else None
+    if src is not None and "fit_keep" in z.files and not z["fit_keep"].all():
+        # coupling is measured on the stretches the ICA was fitted on; a left-out stretch can
+        # hold hundreds of times the variance and would drive every envelope together
+        k = z["fit_keep"][:src.shape[1]]
+        src = src[:, :len(k)][:, k]
     fs = float(z["fs"]) if "fs" in z.files else 256.0
     return dict(sources=src, fs=fs, vox=vox, csd=z["csd"].astype(float), comps=comps,
                 label=str(z["label"]), n=n)

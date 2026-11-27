@@ -345,18 +345,52 @@ def montage_6(outname, selstring, myfilteredsigs, data, numsamples, ica, ica_com
 #  process/source_sidecar.py; used by tools/source_batch.py to build the source
 #  database at one ICA pass per study instead of a full on-screen render.
             _sidecar_only = os.environ.get("CLEANEEG_SIDECAR_ONLY", "") not in ("", "0")
+#  EPOCH SELECTION (process/epoch_select.py): when the ICA was fitted on part of
+#  the recording, the component pages and the FFT-peak column are drawn from the
+#  10 s epochs that were wholly used for the fit. A left-out stretch can carry
+#  hundreds of times the variance of the rest and would own every average.
+            import process.epoch_select as _es_mod
+            _fit_keep = getattr(_es_mod, "LAST_KEEP", None)
+            _casc_sigs, _casc_n, _ep_out, _ep_all = _es_mod.excise_epochs(myfilteredsigs, getattr(_es_mod, "LAST_KEEP_PAGES", None), numsamples, length)
+#  VALID DIPOLE SOURCES (process/dipolarity.py): each component's scalp map is
+#  classed Dipole / One site / No fit. The table shows the class for every
+#  component; pages are drawn only for the Dipole class, because a page and a
+#  brain localization for an electrode or a diffuse map describe nothing.
+#  CLEANEEG_CASCADE_ALL=1 draws every component's pages as before. Display only.
+            try:
+                from process.dipolarity import classify as _classify
+                _dip = _classify(ica_mixing, channel_labels_short)
+            except Exception as _e:
+                print("[dipole classification skipped:", type(_e).__name__, _e, "]")
+                _dip = None
+            _all_pages = _dip is None or os.environ.get("CLEANEEG_CASCADE_ALL", "") not in ("", "0")
+            _has_pages = [True] * n if _all_pages else [str(k) == "Dipole" for k in _dip["kind"][:n]]
+            if _ep_out:
+                print(f"[cascade pages drawn from {_ep_all - _ep_out} of {_ep_all} 10 s epochs; {_ep_out} left out as noisy]")
             if _sidecar_only:
                 print("[CLEANEEG_SIDECAR_ONLY set: sources.npz only, no cascade pages or PDF]")
                 from process.source_sidecar import compute_components
-                _comps, location_matrix = compute_components(ica_mixing, channel_labels_short, myfilteredsigs, n, numsamples)
+                _comps, location_matrix = compute_components(ica_mixing, channel_labels_short, _casc_sigs, n, _casc_n)
                 for _c in _comps:
                     fft_peaks.append(_c["peak"])
                     percs.append(_c["perc"])
                     _src_pts.append(_c["source_point"])
                     _src_csd.append(_c["csd"])
                     source_regions.append(str(_c["source_point"][3:]))   # what dummy_brain returns
+            _quiet = None                         # numbers for components that get no pages
+            if not _sidecar_only and not all(_has_pages):
+                from process.source_sidecar import compute_components
+                _quiet, location_matrix = compute_components(ica_mixing, channel_labels_short, _casc_sigs, n, _casc_n)
             for idx in (range(0) if _sidecar_only else range(1, n+1)):
-              CV, source_point, location_matrix, max_value, max_index, reshaped_list, voxel_csd, peak, perc = dummy_gui(tlabel, length, numsamples, ica_mixing, idx, selected_channel_list, selected_channel_reasons, channel_labels_short, myfilteredsigs, n, disp_idx=pos_of_orig[idx-1]+1)
+              if not _has_pages[idx-1]:
+                  _c = _quiet[idx-1]
+                  fft_peaks.append(_c["peak"])
+                  percs.append(_c["perc"])
+                  _src_pts.append(_c["source_point"])
+                  _src_csd.append(_c["csd"])
+                  source_regions.append(str(_c["source_point"][3:]))
+                  continue
+              CV, source_point, location_matrix, max_value, max_index, reshaped_list, voxel_csd, peak, perc = dummy_gui(tlabel, length, _casc_n, ica_mixing, idx, selected_channel_list, selected_channel_reasons, channel_labels_short, _casc_sigs, n, disp_idx=pos_of_orig[idx-1]+1)
               CV.update()
               fft_peaks.append(peak)
               percs.append(perc)
@@ -420,13 +454,21 @@ def montage_6(outname, selstring, myfilteredsigs, data, numsamples, ica, ica_com
             # screenshots layout: [overview, comp_1, brain_1, comp_2, brain_2, ...]
             # or, with CLEANEEG_NO_BRAIN, [overview, comp_1, comp_2, ...].
             sorted_screenshots = [screenshots[0]]
-            for orig_idx in ([] if _sidecar_only else order):
-                base = 1 + _pages_per_comp * orig_idx
+            _page_slot = {}                       # original index -> its position among drawn components
+            for _oi in range(n):
+                if _has_pages[_oi]:
+                    _page_slot[_oi] = len(_page_slot)
+            for orig_idx in ([] if _sidecar_only else [o for o in order if _has_pages[o]]):
+                base = 1 + _pages_per_comp * _page_slot[orig_idx]
                 for _k in range(_pages_per_comp):
                     sorted_screenshots.append(screenshots[base + _k])
             screenshots = sorted_screenshots
 
-            data_array = [components_s, percs_s, max_sites_s, num_above_half_s, kr_machine_s, kr_user_s, lobes_s, regions_s, areas_s, fft_peaks_s]
+            if _dip is not None:
+                source_s = [(f"Dipole {100 * (1 - _dip['rv_one'][i]):.0f}%" if _dip['kind'][i] == 'Dipole' else str(_dip['kind'][i])) for i in order]
+            else:
+                source_s = [""] * n
+            data_array = [components_s, percs_s, max_sites_s, num_above_half_s, kr_machine_s, kr_user_s, source_s, lobes_s, regions_s, areas_s, fft_peaks_s]
             print(data_array)
             # Sidecar for tools/source_summary.py (the one-page source summary):
             # each component's sLORETA voxel CSD and peak, which the rendered
@@ -450,7 +492,16 @@ def montage_6(outname, selstring, myfilteredsigs, data, numsamples, ica, ica_com
                     # component time courses (256 Hz), for envelope coupling
                     sources=np.asarray(myfilteredsigs[:n, :int(numsamples)], dtype=np.float32),
                     fs=np.float32(256),
-                    label=np.asarray(str(tlabel)))
+                    label=np.asarray(str(tlabel)),
+                    # scalp maps (rows = sites) and the samples the ICA was fitted on
+                    mixing=np.asarray(ica_mixing, dtype=np.float32),
+                    **({} if _dip is None else dict(
+                        rv_one=_dip["rv_one"].astype(np.float32), rv_pair=_dip["rv_pair"].astype(np.float32),
+                        one_site=_dip["one_site"].astype(np.float32),
+                        source_kind=np.asarray([str(k) for k in _dip["kind"]]))),
+                    sites=np.asarray([str(c) for c in channel_labels_short]),
+                    fit_keep=(np.ones(int(numsamples), bool) if _fit_keep is None
+                              else np.asarray(_fit_keep[:int(numsamples)], bool)))
             except Exception as _e:
                 print("[sources.npz not written:", type(_e).__name__, _e, "]")
             #---------------------------------------------------------------------------------------------------------------------------
@@ -486,7 +537,7 @@ def montage_6(outname, selstring, myfilteredsigs, data, numsamples, ica, ica_com
                     add_titled_page()
                     pdf.set_xy(10, TITLE_H + 4)
                     pdf.set_font("Arial", size=10)
-                    headers =["Comp. #", "%", "Max Site", "RSI", "Machine", "User", "Lobe", "Region", 'Area', "FFT Peak"]
+                    headers =["Comp. #", "%", "Max Site", "RSI", "Machine", "User", "Source", "Lobe", "Region", 'Area', "FFT Peak"]
                     # Convert numpy arrays to Python lists
                     data_array = [list(col) if isinstance(col, np.ndarray) else col for col in data_array]
 
@@ -516,6 +567,22 @@ def montage_6(outname, selstring, myfilteredsigs, data, numsamples, ica, ica_com
                           pdf.set_font("Arial", "I", 8)
                           pdf.cell(0, 5, f"(line) = spectral peak at {LINE_LO:g}-{LINE_HI:g} Hz: power-line interference, "
                                          "not a brain source. Lobe, Region and Area are not meaningful for these components.")
+                          pdf.set_font("Arial", size=10)
+                          pdf.set_auto_page_break(True, 20)
+                    _notes = []
+                    if _dip is not None:
+                          _notes.append("Source: Dipole n% = one dipole explains n% of the scalp map. One site = the map is a single electrode. "
+                                        "No fit = diffuse or patchy." + ("" if _all_pages else " Pages follow for Dipole sources only."))
+                    if _fit_keep is not None:
+                          _notes.append(f"Components were learned from {100 * float(np.mean(_fit_keep)):.0f}% of the recording (the rest held large movement or "
+                                        f"electrode artifact). Pages and FFT peaks use {_ep_all - _ep_out} of {_ep_all} ten-second epochs.")
+                    if _notes:
+                          pdf.set_auto_page_break(False)
+                          pdf.ln(1)
+                          pdf.set_font("Arial", "I", 7)
+                          for _t in _notes:
+                                pdf.cell(0, 3.6, _t)
+                                pdf.ln(3.6)
                           pdf.set_font("Arial", size=10)
                           pdf.set_auto_page_break(True, 20)
 

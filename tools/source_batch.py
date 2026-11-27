@@ -313,6 +313,9 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--redo", action="store_true")
+    ap.add_argument("--redo-before", metavar="ISO",
+                    help="re-process ok studies last processed before this time (e.g. 2026-11-27); "
+                         "unlike --redo this is resumable, so use it after a change to the decomposition")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--pdf", action="store_true", help="also write <store>/pdf/<id>.sources.pdf")
     ap.add_argument("--check-unusable", action="store_true",
@@ -332,6 +335,9 @@ def main():
     studies = discover(a.root)
     done = {r[0] for r in con.execute("SELECT id FROM studies WHERE status IN ('ok', 'unusable')")}
     todo = [s for s in studies if a.redo or a.features_only or s["id"] not in done]
+    if a.redo_before:
+        old = {r[0] for r in con.execute("SELECT id FROM studies WHERE status='ok' AND processed_at < ?", (a.redo_before,))}
+        todo = [s for s in studies if s["id"] in old or s["id"] not in done]
     if a.errors_only:
         failed = {r[0] for r in con.execute("SELECT id FROM studies WHERE status='error'")}
         todo = [s for s in studies if s["id"] in failed]

@@ -435,8 +435,50 @@ def edf_to_text_by_name_plot_proc(name, outputdir1, plot_num, length, montage, s
                    myvisualsigs[_i] = _notch(myvisualsigs[_i], 60.0)
            print(f"[pre-ICA anti-line filter applied: '{_preica}']")
 
+#  CLEANEEG_ICAIN_DUMP=<file.npz>: write the exact ICA input (and the raw slice) and stop.
+#  For offline experiments on the decomposition; nothing else reads it.
+       if os.environ.get("CLEANEEG_ICAIN_DUMP"):
+           np.savez(os.environ["CLEANEEG_ICAIN_DUMP"], x=myvisualsigs.astype(np.float32),
+                    raw=mysigs.astype(np.float32), labels=np.array(channel_labels))
+           import sys as _sys
+           _sys.exit(0)
+
        myvisualsigst = myvisualsigs.T
-       ica_components = ica.fit_transform(myvisualsigst)
+#  ---- Epoch selection for the ICA FIT (cascade pass only) --------------------
+#  Gross movement and electrode pops carry more variance than the EEG and take
+#  several components each. For the IMAGE-CASCADE pass (selstring[12]==1) the
+#  unmixing is therefore LEARNED from the 2 s pieces that pass
+#  process/epoch_select.py and then APPLIED to the whole recording: nothing is
+#  deleted, the noisy stretches just do not shape the components. The panel
+#  pass (module7, selstring[12]==0) never takes this branch, so the metrics and
+#  EC_191 z-scores are untouched. When no piece is left out the old
+#  fit_transform call runs, so clean recordings are unchanged to the bit.
+#  CLEANEEG_EPOCHSEL=off disables it; =on forces it outside a cascade (testing).
+       _esel = (os.environ.get("CLEANEEG_EPOCHSEL") or "").lower()
+       _esel_on = _esel in ("on", "1") or (
+           _esel not in ("off", "none", "0") and len(selstring) > 12 and selstring[12] == 1)
+       epoch_keep = None
+       epoch_keep_pages = None
+       if _esel_on:
+           try:
+               from process.epoch_select import select as _epoch_select
+               _keep, _ei = _epoch_select(myvisualsigs, channel_labels)
+               print(f"[ICA epoch selection: {_ei['n_drop']} of {_ei['n_seg']} 2 s pieces left out of the fit "
+                     f"({100 * _ei['drop_frac']:.0f}%){' (capped)' if _ei['capped'] else ''}; by site {_ei['by_site']}]")
+               if _ei["n_drop"] > 0:
+                   epoch_keep = _keep
+                   from process.epoch_select import SKIP_PAGES as _skip_pages
+                   epoch_keep_pages = _epoch_select(myvisualsigs, channel_labels, skip=_skip_pages)[0]
+           except Exception as _e:
+               print("[ICA epoch selection skipped:", type(_e).__name__, _e, "]")
+       import process.epoch_select as _es_mod
+       _es_mod.LAST_KEEP = epoch_keep               # read by the cascade block (sidecar)
+       _es_mod.LAST_KEEP_PAGES = epoch_keep_pages   # ... and what its pages are drawn from
+       if epoch_keep is not None:
+           ica.fit(myvisualsigst[epoch_keep])
+           ica_components = ica.transform(myvisualsigst)
+       else:
+           ica_components = ica.fit_transform(myvisualsigst)
 
 #  ---- Optional post-ICA line-content debug (no GUI) -------------------------
 #  Set CLEANEEG_ICADEBUG=1 to print each component's peak frequency and the

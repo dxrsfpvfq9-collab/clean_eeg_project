@@ -297,6 +297,73 @@ into its own `tk.PhotoImage`, leaving the per-component pages mostly
 blank. A composite approach (PrintWindow for Tk widgets + per-figure
 Agg-render-and-paste) is feasible but was not pursued.
 
+## Cascade epoch selection and valid dipole sources (dev only, 2026-11-27)
+
+**Why.** Across the 1,692 stored cascades (`research/validation_2026/component_scan.py`,
+`component_waste.py`) a median 7 of 20 components and 48% of the signal go to artifact: machine
+rejects 5.8 components / 39%, plus 2.2 accepted components / 12% whose power comes from a tenth of
+the recording (movement, pops). In 35% of studies over half the signal sits in such transient
+components (EO 44%, EC 30%). The machine reject rule (`find_suspect_ica_components`) reads only the
+scalp map, so it never rejects these.
+
+**Epoch selection** (`process/epoch_select.py`, cascade pass only, `selstring[12]==1`). The ICA input
+(electrode space, already band-passed and line-filtered) is cut into 2 s pieces; a piece is left out
+of the FIT when any scalp site swings > 200 uV from the piece median or its RMS is > 4x that site's
+median piece. `ica.fit(kept)` then `ica.transform(all)`: nothing is deleted. Never more than half is
+left out (cleanest half kept). When nothing is left out the old `fit_transform` runs, so clean
+recordings are unchanged to the bit. `CLEANEEG_EPOCHSEL=off` disables. The panel pass never takes
+the branch: raw_130399 before/after, all 48 values and z identical.
+
+- Rule chosen on 33 studies across the artifact range (seven rules): signal in transient components
+  45% -> 8%, in near-dipolar components 66% -> 88%, for 5.9% of the recording left out (median 1.3%).
+  Judging Fp1/Fp2 too matters (8% vs 18% transient); padding and a 300 uV cut are worse.
+- **Pages use a second mask** that does not judge Fp1/Fp2, and drop whole 10 s epochs
+  (`excise_epochs`): a left-out stretch held 150-6000x the variance of the rest on one study, so one
+  such epoch owned every FFT average (every peak read 2-3 Hz). With Fp judged, eyes-open studies lost
+  up to 80% of their 10 s epochs to blinks; with the second mask at most 42%, mean 10%.
+- This is NOT `process/epoch_reject.py` (raw uV, report only). That one counts steady 60 Hz; this
+  one judges what ICA sees, where mains is already filtered.
+
+**Valid dipole sources** (`process/dipolarity.py`, head model `models/dipole_leadfield_1020.npz`
+from `tools/build_dipole_leadfield.py`: four-shell sphere, 10 mm grid, numpy only at run time).
+Each map is classed **Dipole** (one dipole leaves < 15% unexplained and < 70% of the map is at one
+site), **One site** (an electrode), or **No fit**. The cascade table has a Source column for every
+component; component and brain pages are drawn only for the Dipole class
+(`CLEANEEG_CASCADE_ALL=1` restores all pages). Machine/User decisions are unchanged. Caveats:
+both cuts are judgement (656 components, 33 studies), not fitted; with 19 sites a single-electrode
+map fits a shallow dipole at 2% misfit, which is why the one-site test exists; eye movement is a
+true dipole, so "Dipole" does not mean brain; a two-sided source can read No fit.
+
+**Sidecar** gains `mixing`, `sites`, `fit_keep`, `rv_one`, `rv_pair`, `one_site`, `source_kind`.
+`source_summary.load` then counts only Dipole-class accepted components and measures coupling on
+the fitted stretches. **The source database and the frozen report models were built from the OLD
+decompositions**: a report scored from a new sidecar is compared against old-style sources until
+`source_batch.py --redo`, the norms and `freeze_models.py` are re-run (~12 h). Not on the servers.
+
+**Example, client 1428 EC (2026.11.17 folder).** Old cascade: four rejects 74%, every FFT peak
+2-3 Hz, all 20 components with 98-100% of their power in a tenth of the recording. New: 13% of
+pieces left out, 26 pages instead of 42, 12 Dipole sources, and two central sources (C4 10.7 Hz,
+C3 11.2 Hz) that were not there before.
+
+**Mu rhythm** (`research/validation_2026/mu_search.py`, on the stored old cascades). Accepted,
+max at C3/C4, 8-13 Hz peak >= 4x the 1/f slope, plus two of three arch-shape tests (beta harmonic at
+2f, f-2f bicoherence, peak/trough sharpness asymmetry) above the occipital-alpha 90th percentile:
+320 components in 253 of 1,692 studies, 136 clients; EC 126, EO 122 studies; 31 clients have one in
+both EC and EO. Central alpha passes 20% of the time against 7% for occipital. The best is one
+9-year-old, C4 9.5 Hz with a 19 Hz harmonic, postcentral BA 2, in both the EC and EO recordings.
+Not verified against the doctor's wording, and reactivity to movement cannot be tested here.
+
+**FUTURE WORK -- the ICA seed.** The pipeline uses `random_state=0`. First look
+(`research/validation_2026/ica_seed_check.py`, 33 studies, seeds 1-4 against 0, epoch selection on,
+same component = scalp-map |r| >= 0.95): 83% of components reproduce, carrying 86% of the signal on
+average (median 93%), but 10 of 33 studies are under 80% and one is 23%; one study hit the
+1000-iteration limit without converging. So for a minority the decomposition is one of several
+equally good answers. To evaluate: which components are unstable (small ones? a rotating pair in a
+shared subspace?), whether instability tracks recording length or rank, and a remedy -- several
+seeds with clustering (ICASSO-style) keeping only components that recur, or picking the run with the
+most signal in Dipole-class components. Any change of seed in the PANEL pass moves the metrics and
+needs EC_191 rebuilt; in the cascade pass it is free.
+
 ## PLTS output mode
 
 A secondary output, separate from the standard `.icale.rep.pdf` 3-page
