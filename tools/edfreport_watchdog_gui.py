@@ -206,6 +206,7 @@ class App:
         ttk.Label(b2, text="Selected:", width=12).pack(side="left")
         ttk.Button(b2, text="Process (all three)", command=lambda: self.make_selected(True)).pack(side="left", padx=2)
         ttk.Button(b2, text="Make / rebuild EDF report", command=lambda: self.make_selected(False)).pack(side="left", padx=2)
+        ttk.Button(b2, text="Open summary", command=lambda: self.open_beside(".summary.pdf")).pack(side="left", padx=2)
         ttk.Button(b2, text="Open report", command=lambda: self.open_beside(".edfreport.pdf")).pack(side="left", padx=2)
         ttk.Button(b2, text="Open panel", command=lambda: self.open_beside(".icale.rep.pdf")).pack(side="left", padx=2)
         ttk.Button(b2, text="Open cascade", command=lambda: self.open_beside(".imagecascade.pdf")).pack(side="left", padx=2)

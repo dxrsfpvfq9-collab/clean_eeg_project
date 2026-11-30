@@ -20,7 +20,8 @@
 Only one copy runs at a time (a lock file in <store>/watchdog). A detached copy does not come
 back after a restart of the computer; run --detach again, or add it to Task Scheduler.
 
-The report lands beside the EDF as <edf name>.edfreport.pdf, like the panel and the cascade.
+The report lands beside the EDF as <edf name>.edfreport.pdf, like the panel and the cascade, and
+with it the one-page Clinical EEG Summary, <edf name>.summary.pdf (tools/clinical_summary.py).
 
 What counts as new
 ------------------
@@ -93,6 +94,11 @@ def find_edfs(root):
 
 def report_path(edf):
     return os.path.splitext(edf)[0] + ".edfreport.pdf"
+
+
+def summary_path(edf):
+    """The one-page Clinical EEG Summary written with every report."""
+    return os.path.splitext(edf)[0] + ".summary.pdf"
 
 
 def cascade_path(edf):
@@ -279,7 +285,8 @@ class Watch:
         if side is None:
             self.log(sid, "no source sidecar; writing the report from the EDF alone")
         tmp = os.path.join(self.dir, sid + ".edfreport.pdf")
-        cmd = [self.python, os.path.join(ROOT, "tools", "edf_report.py"), edf, "--out", tmp]
+        tmp_s = os.path.join(self.dir, sid + ".summary.pdf")
+        cmd = [self.python, os.path.join(ROOT, "tools", "edf_report.py"), edf, "--out", tmp, "--clinical", tmp_s]
         if side:
             cmd += ["--sidecar", side]
         if panel_path(edf):
@@ -297,6 +304,13 @@ class Watch:
             except OSError:                           # the old report is open in a viewer
                 ok = False
                 err = "the existing report is open in another program"
+        if ok and os.path.exists(tmp_s) and (force or not os.path.exists(summary_path(edf))):
+            try:                                      # the one-page clinical summary rides along
+                shutil.copy2(tmp_s, summary_path(edf))
+            except OSError:
+                self.log(sid, "clinical summary not replaced (open in another program)")
+        if os.path.exists(tmp_s):
+            os.remove(tmp_s)
         if ok and os.path.exists(out) and (force or self.state["seen"].get(key) != "done"):
             self.state["seen"][key] = "done"
             self.state["tries"].pop(key, None)

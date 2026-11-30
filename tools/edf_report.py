@@ -907,6 +907,7 @@ def main():
     ap.add_argument("--internal", action="store_true",
                     help="add the panel discriminant likelihoods to the cross-check page")
     ap.add_argument("--summary", help="also write what the cover said as JSON")
+    ap.add_argument("--clinical", metavar="PDF", help="also write the one-page Clinical EEG Summary there")
     ap.add_argument("--models", default=report_models.DEFAULT_PATH)
     ap.add_argument("--refit", action="store_true",
                     help="score from the source database, leaving this client out")
@@ -1018,6 +1019,17 @@ def main():
             rhythm_morphology.page_morphology(MORPH[0], pdf)
         if DCOH[0]:
             directed_coherence.page_connectivity(DCOH[0], pdf)
+    if a.clinical:
+        import clinical_summary
+        cols = ("rel_delta", "rel_theta", "rel_alpha", "rel_beta")
+        ctx = dict(label=label, age=age, cond=cond, rec=rec, cp=cp, panel=panel, summary=SUMMARY,
+                   values=edf_power.summary(cp), morph=MORPH[0], dcoh=DCOH[0],
+                   site_z={c: ({s: z for s, z in zip(TOPO_SITES, site_z(models, age, cp, c)) if s in cp}
+                               if age is not None else {}) for c in cols})
+        with PdfPages(a.clinical) as cpdf:
+            cf = clinical_summary.page(cpdf, ctx, stamp)
+        SUMMARY["clinical"] = dict(main=[x["title"] for x in cf["main"]], minor=[x["title"] for x in cf["minor"]])
+        print("wrote", a.clinical)
     if a.summary:
         with open(a.summary, "w", encoding="utf-8") as fh:
             json.dump(SUMMARY, fh, indent=1, default=float)

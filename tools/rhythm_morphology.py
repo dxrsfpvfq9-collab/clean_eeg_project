@@ -28,7 +28,7 @@ import numpy as np
 from scipy.signal import butter, hilbert, sosfiltfilt, welch
 
 FS = 256.0
-SHAPE_CUT = dict(h_ratio=2.54, bic=0.45, asym=0.27)
+SHAPE_CUT = dict(h_ratio=2.58, bic=0.46, asym=0.28)
 MIN_PEAK = 4.0          # peak over the 1/f slope to call it a rhythm
 MIN_PCT = 1.0           # smallest component described, % of signal
 MAX_ROWS = 6

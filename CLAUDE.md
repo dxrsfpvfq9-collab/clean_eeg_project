@@ -338,9 +338,18 @@ true dipole, so "Dipole" does not mean brain; a two-sided source can read No fit
 
 **Sidecar** gains `mixing`, `sites`, `fit_keep`, `rv_one`, `rv_pair`, `one_site`, `source_kind`.
 `source_summary.load` then counts only Dipole-class accepted components and measures coupling on
-the fitted stretches. **The source database and the frozen report models were built from the OLD
-decompositions**: a report scored from a new sidecar is compared against old-style sources until
-`source_batch.py --redo`, the norms and `freeze_models.py` are re-run (~12 h). Not on the servers.
+the fitted stretches. Not on the servers.
+
+**Rebuilt 2026-11-27/28.** The source database (1,691 ok studies; 19 errors and 14 unusable as before;
+17 stale rows whose EDF had moved are marked `moved`), `reference_ranges`, `source_norms`,
+`coupling_norms`, the wave-shape cut-offs and the frozen models (`2026-11-28.ee9552d6`, NOT committed
+yet) now all come from the new decompositions. Before: `sources.db.before-epoch-selection`,
+`source_db_npz_before-epoch-selection`, `edf_report_models.old-decomposition.json` in the store.
+Old vs new models on the same 16 recent studies: tile z within 0.18 (they are EDF-only), source
+verdict percentile within about 20, coupling percentile median 16 / max 49 apart (3 of 16 changed
+the coupling row), clinical summary findings identical. Source typicality against the doctor moved
+up in EC (clinical abnormality 0.48 -> 0.61-0.63, PDR slowing 0.67 -> 0.76, drowsiness ~0.5 -> 0.65;
+EO still ~0.5); the numbers under "Source typicality" and "Coupling norms" below predate this.
 
 **Example, client 1428 EC (2026.11.17 folder).** Old cascade: four rejects 74%, every FFT peak
 2-3 Hz, all 20 components with 98-100% of their power in a tenth of the recording. New: 13% of
@@ -375,9 +384,29 @@ which removes the broad 25-30 Hz muscle humps that otherwise filled the page): s
 8-13 Hz rhythms come first, central before posterior. Names ONE pattern: mu = central (C3/C4)
 8-13 Hz, Probable at two shape tests, Possible at one. The cover gets a "Rhythm shapes" row that
 is never counted as a result that stands out. The page states that epileptiform discharges, sleep
-spindles and K complexes are not assessed. The shape cut-offs are the occipital 90th percentiles
-from the OLD cascades; re-derive after the rebuild. `component_scan.py` imports its feature
+spindles and K complexes are not assessed. The shape cut-offs are the occipital 90th percentiles,
+re-derived on the rebuilt database (2.58 / 0.46 / 0.28; were 2.54 / 0.45 / 0.27 on the old cascades).
+On the rebuilt components the mu search finds 192 components in 160 studies, 94 clients. `component_scan.py` imports its feature
 functions from here. Client 1428: EO "Mu: probable" (C4, 2 of 3), EC "Mu: possible" (both sides).
+
+**Clinical EEG Summary** (`tools/clinical_summary.py`; `edf_report.py --clinical <pdf>`; the watchdog
+writes it beside the EDF as `<name>.summary.pdf`). One page, no new measurement: it reads the EDF
+measures and per-site z maps, the Brain Panel groups, the ICA sources, rhythm shapes and
+connectivity, and orders them as a clinical reading -- likely relevant findings (each with its
+evidence and "commonly seen with"), of uncertain significance, normal or benign, what limits the
+reading, and NOT assessed (epileptiform discharges, spindles, K complexes, reactivity, activation
+procedures; a normal summary says it does not exclude a seizure disorder). Rules are fixed
+thresholds listed in the module docstring (PDR slow by age z OR under 8 Hz at age 8+; focal slowing
+from homologous-pair differences; diffuse needs 6+ sites over 3+ regions, else it is named by
+region; posterior alpha amplitude under half the other side; excess fast; sparse alpha; drowsiness
+from the model). None is fitted to an outcome or validated.
+First check against three doctor's reviews (2026.11.17 folder): the age-35 client agrees (PDR
+10.8 Hz against the reader's 10-11, drowsiness, no abnormality). The age-17 client: summary reports
+frontal theta excess, the reader noted drowsiness and no abnormality (the summary does name
+drowsiness as the commonest explanation, but its own drowsiness row said no). The age-8 client: the
+reader noted drowsiness, no established PDR and occasional 4-5 Hz slowing; the summary found
+nothing -- intermittent slowing is invisible to whole-recording averages. Of the 14 recent
+recordings 11 have no main finding, 4 of them because no age was given.
 
 **Report watchdog** (`tools/edfreport_watchdog.py`). Polls the QA folder every 60 s. The FIRST run only
 notes every EDF already there (state in `<store>\watchdog\state.json`, full paths, so it stays in the
@@ -404,7 +433,7 @@ studies to the source database.
 
 **Directed coherence** (`tools/directed_coherence.py`, prototype 2026-11-27; a Directed Connectivity
 page and a cover row are in the EDF Analysis Report, ICA-source version only, never counted as a
-result that stands out; the database tables are not filled yet). iCoh and gPDC as in Pascual-Marqui 2014 / the BrainMaster dCoh manual, from one
+result that stands out; tables filled 2026-11-28 for 1,633 studies, both methods). iCoh and gPDC as in Pascual-Marqui 2014 / the BrainMaster dCoh manual, from one
 MVAR model (128 Hz, order 10) of all components >= 1%, artifact components included as conditioning
 signals; flows reported between accepted Dipole-class sources only, per band (delta/theta/alpha/
 beta), with region labels (`coupling_norms.region`) and tables `dcoh_edges`, `dcoh_study`,
@@ -433,7 +462,7 @@ components (needs 11+ of them: 30 of 38 studies). Tables carry a `method` column
   the clearest directions keep their sign 89-100%), but for regions that includes the stable
   leakage, so it does not settle the choice. Only one same-condition repeat pair was available.
 - NEXT: for regions store the excess over the scrambled-component null per pair, then judge both
-  on repeat recordings once the rebuild is complete. Database not filled yet.
+  on repeat recordings (the rebuild is complete and both methods are stored).
 
 **FUTURE WORK -- EEG event recogniser and event database.** Recognise what a neurologist reads
 from morphology, scalp distribution and waxing/waning: epileptiform abnormalities first, then sleep
