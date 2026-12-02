@@ -408,6 +408,32 @@ reader noted drowsiness, no established PDR and occasional 4-5 Hz slowing; the s
 nothing -- intermittent slowing is invisible to whole-recording averages. Of the 14 recent
 recordings 11 have no main finding, 4 of them because no age was given.
 
+**Slow rhythms and bursts** (`tools/slow_events.py`, 2026-12-02; cover row, measures-page findings and
+Clinical Summary findings; EDF only, no ICA). Built after an age-8 study (2026.11.17 folder) whose reader
+pictured bursts of 3.5 Hz slowing and found no clear background rhythm, while the report and summary
+said normal and "resting rhythm 12.8 Hz, fast for age". The EC recording has a sustained 4.2 Hz peak
+12-22x its neighbours at Pz/Cz/T5 (27% of posterior power all ten minutes, halved with eyes open), and
+the production cascade had 9 of 14 accepted components peaking at 3.5-4.2 Hz. Missed because the peak
+finder looks only at 7-13 Hz and fits its slope on 2-7 Hz, the peak straddles the 4 Hz band edge,
+band shares were typical for referred children, and a 5 s burst cannot move an average.
+- `slow_rhythm`: tallest point of the mean posterior spectrum in 3-6 Hz over its flanks (`prom`), and
+  whether it outweighs every alpha peak (`dominant`). Flag: EC prom >= 4 and dominant (1.4% of 866 EC
+  studies); EO prom >= 6 (1.1% of 749; a dominant slow peak is ordinary with eyes open, 43% at age 4-12).
+- `bursts`: 2.5-6 Hz envelope over the non-eye sites >= 3x its median for >= 1 s, rhythmic (band >= half
+  of 1-30 Hz power), not led by Fp1/Fp2/F7/F8, under 300 uV. Flag at >= 3 s per 10 min (2.4% EC, 2.5% EO);
+  fewer seconds is a "brief burst" line under uncertain significance (any burst: 9% EC, 5% EO). The
+  strongest flagged burst is drawn on the summary.
+- Summary rules added: when the slow rhythm is the main rhythm the 7-13 Hz peak is NOT listed as the
+  posterior dominant rhythm; panel Alpha Peak and EDF peak >= 2 Hz apart = "frequency uncertain", never
+  normal (3% of EC, 9% of EO panels).
+- **Not validated, and the first check is negative** (`research/validation_2026/slow_events_scan.py`,
+  store `slow_events.npz`): against a crude "reader's background text mentions slowing" label (54 of
+  870), 0 of 16 flagged EC studies and 1 of 25 EO were reader-slow; AUC prom 0.36, burst seconds 0.51;
+  prom against `pdr_slow` 0.20 (a slow alpha at 7 Hz raises the upper flank, so it LOWERS prom). So the
+  flags are prompts to look, worded that way and coloured amber, and they do not catch what readers
+  usually call slowing. What the other 15 flagged studies are (artifact? rhythmic midline theta?) has
+  not been looked at. The rhythm-shapes page still fits its slope through 4 Hz and has the same blind spot.
+
 **Report watchdog** (`tools/edfreport_watchdog.py`). Polls the QA folder every 60 s. The FIRST run only
 notes every EDF already there (state in `<store>\watchdog\state.json`, full paths, so it stays in the
 store); after that an unseen EDF gets a sidecar-only ICA pass on a private copy and then

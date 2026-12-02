@@ -24,6 +24,14 @@ Rules (all judgement, none fitted to an outcome; each is stated on the page as i
                   (O1/O2, P3/P4 or T5/T6) -- the conventional 50% criterion
   excess fast     21-30 Hz z >= 2, or relative beta >= 2 z at 4+ sites
   low alpha       eyes closed: posterior relative alpha z <= -2
+  slow rhythm     tools/slow_events.py: a sharp 3-6 Hz peak in the posterior spectrum (its cut-off by
+                  condition) that is also larger than any alpha peak. When it fires, the 7-13 Hz peak
+                  is NOT listed as the posterior dominant rhythm.
+  slow bursts     tools/slow_events.py: seconds of 2.5-6 Hz bursts per 10 minutes over its cut-off;
+                  the strongest burst is drawn on the page.
+  PDR conflict    the Brain Panel's alpha peak and the EDF's differ by 2 Hz or more: the rhythm is
+                  reported as uncertain, never as normal (this page once listed 12.8 Hz as a normal
+                  feature while the panel read 7.2 Hz and the true main rhythm was 4.2 Hz).
 Nothing here detects epileptiform discharges, and the page says so every time.
 """
 import textwrap
@@ -36,6 +44,11 @@ EYE_SITES = ("FP1", "FP2", "F7", "F8")
 REGIONS = {"frontal": ("FP1", "FP2", "F7", "F3", "FZ", "F4", "F8"), "central": ("C3", "CZ", "C4"),
            "temporal": ("T3", "T4", "T5", "T6"), "posterior": ("P3", "PZ", "P4", "O1", "O2")}
 SEEN_WITH = {
+    "slow_rhythm": "a slowed background rhythm (diffuse dysfunction, medication, immaturity), drowsiness, a rhythmic "
+                   "theta variant, or rhythmic movement artifact; the tracing decides which",
+    "slow_bursts": "drowsiness (commonest, above all in children), hyperventilation, intermittent rhythmic slow activity; "
+                   "confirm each on the tracing and exclude movement",
+    "pdr_conflict": "a weak or absent posterior rhythm, or two rhythms; read the frequency from the tracing",
     "pdr_slow": "diffuse cerebral dysfunction of any cause (toxic-metabolic, medication, degenerative), drowsiness",
     "no_pdr": "drowsiness, eyes not fully closed, anxiety or tension, a low-voltage variant; also diffuse dysfunction",
     "focal": "a structural or functional lesion under that region; confirm on the raw tracing and exclude artifact",
@@ -90,6 +103,28 @@ def findings(ctx):
     def add(where, key, title, evidence):
         where.append(dict(key=key, title=title, evidence=[e for e in evidence if e], seen=SEEN_WITH.get(key, "")))
 
+    # ---- slow dominant rhythm and slow bursts (straight from the EDF)
+    slow = ctx.get("slow")
+    slow_r = slow_b = False
+    if slow:
+        import slow_events
+        slow_r, slow_b = slow_events.calls(slow, cond)
+        rh, bu = slow["rhythm"], slow["bursts"]
+        if slow_r:
+            add(main, "slow_rhythm", f"Sharp slow rhythm at {rh['hz']:.1f} Hz" + (", the main rhythm of the recording" if rh["dominant"] else ""),
+                [f"{rh['prom']:.1f} times its neighbouring frequencies and {100 * rh['share']:.0f}% of posterior power; largest at {', '.join(rh['sites'])}",
+                 "about 1 in 70 recordings of the database has a slow peak this sharp",
+                 "in the database, recordings flagged this way were NOT more often described as slow by the reader (0 of 16), so this is a prompt to look, not a finding"])
+        if slow_b:
+            b0 = bu[0]
+            add(main, "slow_bursts", f"Intermittent slow bursts: {len(bu)} burst{'s' if len(bu) != 1 else ''}, {slow['burst_s']:.0f} s in all",
+                ["; ".join(f"{b['t0']:.0f}-{b['t1']:.0f} s at {b['hz']:.1f} Hz, {b['ratio']:.0f}x background ({', '.join(b['sites'][:3])})" for b in bu[:3]),
+                 f"the strongest is drawn below ({b0['t0']:.0f}-{b0['t1']:.0f} s); about 1 in 40 recordings has this much",
+                 None if slow_r else "in the database, recordings flagged this way were NOT more often described as slow by the reader (0 of 16), so this is a prompt to look, not a finding"])
+        elif bu:
+            add(minor, "slow_brief", "Brief slow burst" + ("s" if len(bu) != 1 else "") + " to check on the tracing: "
+                + "; ".join(f"{b['t0']:.0f}-{b['t1']:.0f} s at {b['hz']:.1f} Hz ({', '.join(b['sites'][:2])})" for b in bu[:3]), [])
+
     # ---- posterior dominant rhythm
     paf, paf_z = tile("paf_post")
     post = [r for r in (morph["rhythms"] if morph else []) if r["where"] == "posterior" and r["alpha"]]
@@ -102,6 +137,13 @@ def findings(ctx):
                 ["no peak stands above the background at O1, O2, P3, P4, Pz", src_note, pan_note])
         else:
             normal.append("No posterior alpha peak with eyes open, which is expected.")
+    elif slow_r and slow["rhythm"]["dominant"]:
+        add(minor, "pdr_other", f"A smaller peak at {paf:.1f} Hz is also present; it is not the main rhythm", [])
+    elif (panel_peak and panel_peak[0] is not None and 3 <= panel_peak[0] <= 14 and abs(panel_peak[0] - paf) >= 2.0 and not (age is not None and age >= 8 and paf < 8.0)
+          and not (paf_z is not None and paf_z <= -2)):
+        add(main, "pdr_conflict", f"Posterior rhythm frequency uncertain: {paf:.1f} Hz or {panel_peak[0]:.1f} Hz",
+            [f"EDF analysis {paf:.1f} Hz" + (f" (z {paf_z:+.1f} for age {age})" if paf_z is not None and age is not None else ""),
+             pan_note, src_note])
     else:
         slow_z = paf_z is not None and paf_z <= -2
         slow_abs = age is not None and age >= 8 and paf < 8.0
@@ -207,8 +249,9 @@ def findings(ctx):
     mu = morph and morph.get("mu")
     if mu and mu["call"] in ("Probable", "Possible"):
         normal.append(f"{mu['call']} mu rhythm, {mu['hz']:.1f} Hz, {' and '.join(mu['sides'])} central: a normal variant.")
-    if not any(f["key"] in ("focal", "diffuse", "regional", "frontal_slow") for f in main):
-        normal.append("No focal or diffuse slowing by the per-site measures.")
+    if not any(f["key"] in ("focal", "diffuse", "regional", "frontal_slow", "slow_rhythm", "slow_bursts") for f in main):
+        normal.append("No focal or diffuse slowing by the per-site measures"
+                      + (", no sharp slow rhythm and no slow bursts." if slow else "."))
     if dcoh is not None:
         from directed_coherence import flows
         n = len({(f[2]["rank"], f[3]["rank"]) for f in flows(dcoh)})
@@ -244,7 +287,7 @@ def bottom_line(f, ctx):
         return ("No likely clinically relevant abnormality on the measures available. "
                 "This does not exclude epileptiform activity, which is not assessed."), "#1b6e2a", "#edf5ee"
     names = [x["title"].split(":")[0].split(",")[0].lower() for x in main]
-    only_state = all(x["key"] in ("drowsy", "low_alpha") for x in main)
+    only_state = all(x["key"] in ("drowsy", "low_alpha", "pdr_conflict", "slow_rhythm", "slow_bursts") for x in main)
     txt = (f"{len(main)} finding{'s' if len(main) != 1 else ''} for the reader to confirm on the tracing: "
            + "; ".join(names[:4]) + ("; and more" if len(names) > 4 else "") + ".")
     return txt, ("#8a5a00" if only_state else "#b3261e"), ("#fbf3e4" if only_state else "#fbeeed")
@@ -292,23 +335,34 @@ def page(pdf, ctx, stamp=None):
             para(f"... and {len(f['main']) - k + 1} more, see the full report.", color="#666")
             break
         para(f"{k}.  {x['title']}", size=9.6, color="#111", weight="bold", gap=0.002)
-        for e in x["evidence"][:3]:
+        for e in x["evidence"][:4]:
             para("• " + e, indent=0.022, gap=0.001)
         if x["seen"]:
             para("Commonly seen with: " + x["seen"] + ".", indent=0.022, color="#666", style="italic", size=8.2)
         y -= 0.006
+    slow = ctx.get("slow")
+    tight = False
+    if slow and any(x["key"] == "slow_bursts" for x in f["main"]) and y > 0.50:
+        try:
+            import slow_events
+            ax = fig.add_axes([L + 0.035, y - 0.150, R - L - 0.04, 0.150])
+            slow_events.draw_burst(ax, slow, slow["bursts"][0])
+            y -= 0.190
+            tight = True
+        except Exception as exc:                      # the picture is an extra
+            print("burst tracing not drawn:", exc)
     if f["minor"]:
         y -= 0.004
         head("Of uncertain significance")
-        for x in f["minor"][:4]:
+        for x in f["minor"][:(2 if tight else 4)]:
             para("• " + x["title"] + (" — " + x["seen"] + "." if x["seen"] else ""), gap=0.002)
     y -= 0.008
     head("Normal or benign features")
-    for t in f["normal"][:7] or ["None recorded."]:
+    for t in f["normal"][:(3 if tight else 7)] or ["None recorded."]:
         para("• " + t, gap=0.002)
     y -= 0.008
     head("What limits this reading")
-    for t in f["limits"][:6]:
+    for t in (f["limits"][-1:] if tight else f["limits"][:6]):
         para("• " + t, gap=0.002, color="#8a5a00" if t.startswith("NO AGE") else "#333")
     y -= 0.008
     head("Not assessed")

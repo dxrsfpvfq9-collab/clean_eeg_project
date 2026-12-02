@@ -59,3 +59,41 @@ def test_alpha_amplitude_asymmetry_uses_the_half_rule_eyes_closed_only():
 def test_no_age_is_stated_as_a_limit():
     f = cs.findings(ctx(age=None))
     assert any(t.startswith("NO AGE") for t in f["limits"])
+
+
+def _slow(prom=1.5, dominant=False, bursts=()):
+    b = [dict(t0=a, t1=e, hz=3.5, ratio=7.0, share=0.7, sites=["PZ", "CZ", "P4"]) for a, e in bursts]
+    tot = sum(x["t1"] - x["t0"] for x in b)
+    return dict(rhythm=dict(prom=prom, hz=4.25, dominant=dominant, dominant_hz=4.25 if dominant else 10.0,
+                            sites=["PZ", "CZ", "P3", "T6"], amp_uv=12.0, site_prom=prom, share=0.22),
+                bursts=b, burst_s=tot, dur=600.0, burst_s_per_10min=tot, path="")
+
+
+def test_a_sharp_slow_main_rhythm_is_a_finding_and_the_alpha_peak_is_not_called_normal():
+    c = ctx(age=8, paf=12.8, paf_z=3.7)
+    c["slow"] = _slow(prom=8.4, dominant=True, bursts=[(246.6, 251.2)])
+    f = cs.findings(c)
+    assert [x["key"] for x in f["main"]] == ["slow_rhythm", "slow_bursts"]
+    assert not any("Posterior dominant rhythm" in t for t in f["normal"])
+    assert not any("No focal or diffuse slowing" in t for t in f["normal"])
+
+
+def test_a_brief_burst_is_only_a_prompt():
+    c = ctx()
+    c["slow"] = _slow(bursts=[(530.0, 531.6)])
+    f = cs.findings(c)
+    assert f["main"] == [] and [x["key"] for x in f["minor"]] == ["slow_brief"]
+
+
+def test_panel_and_edf_disagreeing_on_the_rhythm_is_never_normal():
+    c = ctx(paf=12.8, paf_z=1.0)
+    names = ["x"] * 48
+    names[5] = "Alpha Peak"
+    vals = [1.0] * 48
+    vals[5] = 7.2
+    z = [0.0] * 48
+    z[5] = -2.5
+    c["panel"] = dict(names=names, values=vals, z=z)
+    f = cs.findings(c)
+    assert [x["key"] for x in f["main"]] == ["pdr_conflict"]
+    assert not any("Posterior dominant rhythm" in t for t in f["normal"])

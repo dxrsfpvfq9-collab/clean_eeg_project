@@ -124,7 +124,7 @@ def discover(root):
         mtime = dt.datetime.fromtimestamp(os.path.getmtime(p))
         when = start if (start and start.year >= 2000) else mtime
         base = os.path.basename(p)[:-4]
-        m = re.search(r"AGE\s*(\d+)", base, re.IGNORECASE)
+        m = re.search(r"(?<![A-Za-z])AGE[\s_-]*(\d+)", base, re.IGNORECASE)
         toks = re.findall(r"(?<![a-z])(ec|eo)(?![a-z])", base.lower())   # "_EC" counts too
         out.append(dict(
             id=hashlib.sha1(rel.lower().encode("utf-8")).hexdigest()[:12], path=p, rel=rel,

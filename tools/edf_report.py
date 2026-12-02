@@ -61,6 +61,7 @@ BRAIN_LOW = 50.0      # % of ICA variance kept as brain: under this, the source 
 BRAIN_MIN = 25.0      # under this, sources and coupling are not scored at all
 MORPH = [None]        # rhythm_morphology.analyze() result for the report being written
 DCOH = [None]         # directed_coherence.analyze() result for the report being written
+SLOW = [None]         # slow_events.analyze() result: slow dominant rhythm and slow bursts, from the EDF
 # Findings that can share one cause: a slower rhythm drops under the 8 Hz band edge and raises theta,
 # theta/beta and frontal theta together. They count as one result. Low alpha joins only alongside one.
 SLOW_CORE = {("paf_post", -1), ("tbr_cz", 1), ("rel_theta_front", 1), ("rel_theta", 1)}
@@ -109,7 +110,7 @@ FRONTAL = {"FP1", "FP2", "F7", "F8", "F3", "F4", "FZ"}
 
 # ------------------------------------------------------------------ inputs
 def guess_age_cond(base):
-    m = re.search(r"AGE\s*(\d+)", base, re.IGNORECASE)
+    m = re.search(r"(?<![A-Za-z])AGE[\s_-]*(\d+)", base, re.IGNORECASE)
     toks = re.findall(r"(?<![a-z])(ec|eo)(?![a-z])", base.lower())
     return (int(m.group(1)) if m else None), (toks[-1].upper() if toks else None)
 
@@ -345,6 +346,32 @@ def page_cover(pdf, label, age, cond, rec, cp, models, notes, panel, data, typ, 
             rows.append(("Signs of drowsiness",
                          "No clear pattern of drowsiness, though this measure can miss it.",
                          "No clear signs", "#2e7d32", None))
+    slow_extra = 0
+    if SLOW[0] is not None:
+        import slow_events as _se
+        _rf, _bf = _se.calls(SLOW[0], cond)
+        _rh, _bu = SLOW[0]["rhythm"], SLOW[0]["bursts"]
+        _t = []
+        if _rf:
+            _t.append(f"A sharp rhythm at {_rh['hz']:.1f} per second" + (", the main rhythm here" if _rh["dominant"] else "")
+                      + f", largest at {', '.join(_rh['sites'][:2])}.")
+        if _bf:
+            _b = _bu[0]
+            _t.append(f"{len(_bu)} burst{'s' if len(_bu) != 1 else ''} of slow waves, the strongest at {_b['t0']:.0f} s.")
+        if _rf or _bf:
+            rows.append(("Slow rhythm and slow bursts", " ".join(_t) + " Check the tracing.",
+                         "Present", "#c62828", None))
+            slow_extra = 1
+        elif _bu:
+            rows.append(("Slow rhythm and slow bursts", f"A brief burst of slow waves at {_bu[0]['t0']:.0f} s "
+                         f"({_bu[0]['hz']:.1f} per second). Short enough to be common; worth a look on the tracing.",
+                         "Brief burst", "#b26a00", None))
+        else:
+            rows.append(("Slow rhythm and slow bursts", "No sharp slow rhythm and no bursts of slow waves were found.",
+                         "None found", "#2e7d32", None))
+        SUMMARY["slow"] = dict(rhythm=_rf, bursts=_bf, hz=_rh and _rh["hz"], prom=_rh and _rh["prom"],
+                               dominant=bool(_rh and _rh["dominant"]), n_bursts=len(_bu),
+                               burst_s=SLOW[0]["burst_s"])
     assoc_keys = [(k, s) for _, k, s in sorted(flagged, key=lambda t: -t[0])]
     n_stand = len(flagged)
     if age is not None:
@@ -424,6 +451,7 @@ def page_cover(pdf, label, age, cond, rec, cp, models, notes, panel, data, typ, 
                      f"{n_oob} of 48", "#b26a00" if many else "#555", None))
 
     # --- findings that can share one cause count once
+    n_stand += slow_extra      # found without an age reference, so it counts even when no age was given
     n_raw, raw_keys = n_stand, [f"{k[0]}:{k[1]}" for k, _s in assoc_keys]
     slow = [k for k, _s in assoc_keys if k in SLOW_CORE]
     if slow:
@@ -454,7 +482,9 @@ def page_cover(pdf, label, age, cond, rec, cp, models, notes, panel, data, typ, 
         coupling={b: dict(pct=v["pctile"], uncommon=v["n_uncommon"], n_pairs=v["n_pairs"])
                   for b, v in ctyp["bands"].items()} if ctyp else None,
         n_oob=n_oob if panel else None, contents=[t for _p, t in contents])
-    if age is None:
+    if age is None and slow_extra:
+        head = "A slow rhythm or slow bursts were found. No age given, so nothing else could be compared."
+    elif age is None:
         head = "No age given, so nothing could be compared by age."
     elif n_stand == 0 and grade == "Poor":
         head = "Nothing stands out for this age, but recording quality is poor."
@@ -506,14 +536,18 @@ def page_cover(pdf, label, age, cond, rec, cp, models, notes, panel, data, typ, 
     y -= 0.018
     shown = [(grouped if k == joined else ASSOCIATIONS[k], s) for k, s in assoc_keys
              if k == joined or k in ASSOCIATIONS]
-    if age is None:
+    if slow_extra:
+        shown.insert(0, (("Slow rhythm or slow bursts", "a slowed background rhythm, drowsiness, a rhythmic theta variant, or "
+                          "rhythmic movement. In our records it did not match readers' reports of slowing, so it is a prompt "
+                          "to look at the tracing.", "not established"), ""))
+    if age is None and not slow_extra:
         fig.text(L, y, "Nothing could be compared without an age, so there is nothing to note here.",
                  fontsize=8, color="0.3")
         y -= 0.018
     elif not n_stand:
         fig.text(L, y, "No result stands out, so there is nothing to note here.", fontsize=8, color="0.3")
         y -= 0.018
-    elif not assoc_keys:
+    elif not assoc_keys and not slow_extra:
         fig.text(L, y, "The result that stands out here (brain sources or coupling) has no well-described "
                  "link to symptoms or conditions.", fontsize=8, color="0.3")
         y -= 0.018
@@ -646,6 +680,22 @@ def page_edf(pdf, label, age, cond, rec, cp, models, notes):
                     else "no age reference", fontsize=6, color="0.3")
             if f == "paf_post" and v is None:
                 findings.append((None, "No clear posterior alpha peak (7-13 Hz).", ""))
+
+    if SLOW[0] is not None:
+        import slow_events as _se
+        _rf, _bf = _se.calls(SLOW[0], cond)
+        _rh, _bu = SLOW[0]["rhythm"], SLOW[0]["bursts"]
+        if _rf:
+            findings.insert(0, (None, f"Sharp slow rhythm at {_rh['hz']:.1f} Hz: {_rh['prom']:.1f}x its neighbouring frequencies, "
+                                f"{100 * _rh['share']:.0f}% of posterior power, largest at {', '.join(_rh['sites'])}."
+                                + (" It is larger than any 7-13 Hz peak, so the alpha peak above is not the main rhythm."
+                                   if _rh["dominant"] else ""),
+                                "A peak this sharp is found in about 1 in 70 recordings. It can be a slowed background rhythm, "
+                                "drowsiness, or rhythmic movement; the tracing decides."))
+        if _bf:
+            findings.insert(1 if _rf else 0, (None, f"{len(_bu)} burst(s) of 2.5-6 Hz slow waves, {SLOW[0]['burst_s']:.0f} s in all: "
+                            + "; ".join(f"{b['t0']:.0f}-{b['t1']:.0f} s at {b['hz']:.1f} Hz ({', '.join(b['sites'][:2])})" for b in _bu[:4]) + ".",
+                            "Whole-recording averages cannot show these. Check each on the tracing."))
 
     # --- head maps
     info = mne.create_info([s.capitalize() if s.startswith("FP") else
@@ -989,6 +1039,11 @@ def main():
             DCOH[0] = directed_coherence.analyze(sidecar)
         except Exception as exc:      # the page is an extra; never cost the report
             print("directed connectivity unavailable:", exc)
+    try:
+        import slow_events
+        SLOW[0] = slow_events.analyze(a.edf, cp)
+    except Exception as exc:          # an extra: never cost the report
+        print("slow rhythm and bursts unavailable:", exc)
     brain = brain_share(data)
     if brain is not None and brain < BRAIN_MIN:     # too little left to compare, or to read as networks
         typ = net = ctyp = None
@@ -1023,7 +1078,7 @@ def main():
         import clinical_summary
         cols = ("rel_delta", "rel_theta", "rel_alpha", "rel_beta")
         ctx = dict(label=label, age=age, cond=cond, rec=rec, cp=cp, panel=panel, summary=SUMMARY,
-                   values=edf_power.summary(cp), morph=MORPH[0], dcoh=DCOH[0],
+                   values=edf_power.summary(cp), morph=MORPH[0], dcoh=DCOH[0], slow=SLOW[0],
                    site_z={c: ({s: z for s, z in zip(TOPO_SITES, site_z(models, age, cp, c)) if s in cp}
                                if age is not None else {}) for c in cols})
         with PdfPages(a.clinical) as cpdf:
